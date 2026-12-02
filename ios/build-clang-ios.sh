@@ -51,6 +51,23 @@ if [ ! -f "$SRC/.ok" ]; then
   touch "$SRC/.ok"
 fi
 
+# LLVM 15's CMake decides "Apple linker (ld64)" by testing
+# CMAKE_SYSTEM_NAME MATCHES "Darwin". With CMAKE_SYSTEM_NAME=iOS that test
+# fails, so GNU-only flags like -Wl,--gc-sections reach ld64 and links fail.
+# Treat iOS the same as Darwin in LLVM's and clang's CMake files. Idempotent.
+find "$SRC/llvm/cmake" "$SRC/clang/cmake" "$SRC/llvm/CMakeLists.txt" \
+     "$SRC/clang/CMakeLists.txt" "$SRC/llvm/tools" "$SRC/clang/tools" \
+     "$SRC/llvm/lib" "$SRC/clang/lib" \
+     \( -name '*.cmake' -o -name CMakeLists.txt \) -type f -print0 |
+  { xargs -0 grep -lE 'MATCHES "Darwin"|STREQUAL "Darwin"' 2>/dev/null || true; } |
+  while read -r f; do
+    sed -i '' -E \
+      -e 's/MATCHES "Darwin"/MATCHES "Darwin|iOS"/g' \
+      -e 's/(\$\{CMAKE_SYSTEM_NAME\}|CMAKE_SYSTEM_NAME) STREQUAL "Darwin"/\1 MATCHES "^(Darwin|iOS)$"/g' \
+      "$f"
+    echo "patched for iOS: ${f#$SRC/}"
+  done
+
 # ---------------------------------------------------------------- 2. host tblgen
 # Cross builds can't run the target's own tablegen, so build macOS-native ones.
 if [ ! -x "$HOST_BUILD/bin/clang-tblgen" ]; then
