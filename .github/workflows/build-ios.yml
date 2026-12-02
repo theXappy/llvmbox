@@ -1,0 +1,55 @@
+name: build-ios
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ios_min_version:
+        description: iOS deployment target
+        default: "17.0"
+
+jobs:
+  clang-ios-arm64:
+    runs-on: macos-14   # Apple Silicon: arm64 macOS -> arm64 iOS, same arch
+    timeout-minutes: 360
+    env:
+      IOS_MIN_VERSION: ${{ inputs.ios_min_version || '17.0' }}
+      BUILD_ROOT: ${{ github.workspace }}/build-ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install cmake ninja || brew upgrade cmake ninja || true
+
+      - name: Locate iPhoneOS SDK
+        run: |
+          xcodebuild -version
+          IOS_SYSROOT=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "IOS_SYSROOT=$IOS_SYSROOT" >> "$GITHUB_ENV"
+          echo "IOS_SYSROOT=$IOS_SYSROOT"
+
+      - name: Cache LLVM source + host tblgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-ios/llvm-*.tar.gz
+            build-ios/host-tblgen
+          key: llvm-${{ hashFiles('config.sh') }}-host-tblgen-v1
+
+      # configure + build + strip + codesign + package (see script for flags)
+      - name: Build clang for arm64-apple-ios
+        run: ./ios/build-clang-ios.sh
+
+      - name: Verify binary
+        run: |
+          file "$BUILD_ROOT/ios/bin/clang"
+          otool -L "$BUILD_ROOT/ios/bin/clang"
+          otool -l "$BUILD_ROOT/ios/bin/clang" | grep -A4 LC_BUILD_VERSION
+          ls -lh "$BUILD_ROOT/ios/bin/clang"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clang-arm64-ios
+          path: build-ios/clang-*-arm64-ios.tar.gz
+          if-no-files-found: error
