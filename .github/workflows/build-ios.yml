@@ -11,7 +11,7 @@ on:
 
 jobs:
   clang-ios-arm64:
-    runs-on: macos-14   # Apple Silicon: arm64 macOS -> arm64 iOS, same arch
+    runs-on: macos-15   # Apple Silicon: arm64 macOS -> arm64 iOS (macos-14 retired Nov 2026)
     timeout-minutes: 360
     env:
       IOS_MIN_VERSION: ${{ inputs.ios_min_version || '17.0' }}
