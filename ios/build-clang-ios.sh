@@ -65,6 +65,8 @@ if [ ! -x "$HOST_BUILD/bin/clang-tblgen" ]; then
   ninja -C "$HOST_BUILD" -j"$NCPU" llvm-tblgen clang-tblgen
 fi
 
+[ "${1:-}" = host-only ] && { echo "host tblgen ready"; exit 0; }
+
 # ---------------------------------------------------------------- 3. iOS clang
 # Notes on flags vs. the original plan:
 #  - LLVM_BUILD_STATIC / -static / -static-libgcc are not usable on Apple
@@ -83,6 +85,7 @@ cmake -G Ninja -S "$SRC/llvm" -B "$IOS_BUILD" \
   -DCMAKE_C_COMPILER="$CC" \
   -DCMAKE_CXX_COMPILER="$CXX" \
   -DCMAKE_SYSTEM_NAME=iOS \
+  -DCMAKE_MACOSX_BUNDLE=OFF \
   -DCMAKE_OSX_SYSROOT="$IOS_SYSROOT" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" \

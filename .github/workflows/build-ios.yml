@@ -29,8 +29,23 @@ jobs:
           echo "IOS_SYSROOT=$IOS_SYSROOT" >> "$GITHUB_ENV"
           echo "IOS_SYSROOT=$IOS_SYSROOT"
 
-      - name: Cache LLVM source + host tblgen
-        uses: actions/cache@v4
+      - name: Restore LLVM source + host tblgen
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build-ios/llvm-*.tar.gz
+            build-ios/host-tblgen
+          key: llvm-${{ hashFiles('config.sh') }}-host-tblgen-v1
+
+      - name: Build host tblgen
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./ios/build-clang-ios.sh host-only
+
+      # saved even if the iOS build later fails, so retries skip this part
+      - name: Save LLVM source + host tblgen
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: |
             build-ios/llvm-*.tar.gz
