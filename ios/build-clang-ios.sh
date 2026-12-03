@@ -1,5 +1,6 @@
 #!/bin/bash
-# Cross-compile a self-contained clang for arm64 iOS (on-device compiler).
+# Cross-compile a self-contained clang + lld for arm64 iOS (on-device
+# compiler and linker).
 #
 # Runs on an arm64 macOS host with Xcode + the iPhoneOS SDK installed.
 # Uses the same LLVM release that llvmbox pins in config.sh.
@@ -7,8 +8,18 @@
 # Steps:
 #   1. download + verify llvm-project source
 #   2. build host (macOS) llvm-tblgen / clang-tblgen  (needed when cross-compiling)
-#   3. configure + build clang for arm64-apple-ios against iPhoneOS.sdk
+#   3. configure + build clang and lld for arm64-apple-ios against iPhoneOS.sdk
 #   4. strip, ad-hoc codesign with entitlements.plist, package
+#
+# Runtime environment variables understood by the patched clang
+# (patches/ios-llvm-15.0.7-wrapper.patch). All optional:
+#   LLVMBOX_CLANG    full path of the clang binary. Used instead of argv[0] to
+#                    find itself (re-running itself for -cc1, resource dir,
+#                    finding ld64.lld next to it).
+#   LLVMBOX_WRAPPER  full path of a wrapper program. Every child process clang
+#                    starts (clang -cc1, -cc1as, the linker) is started as
+#                    "$LLVMBOX_WRAPPER <tool path> <args...>".
+#   LLVMBOX_LD       full path of the linker. Default: ld64.lld next to clang.
 #
 # Env overrides:
 #   IOS_SYSROOT      path to iPhoneOS.sdk   (default: xcrun --sdk iphoneos --show-sdk-path)
@@ -57,7 +68,7 @@ fi
 # Treat iOS the same as Darwin in LLVM's and clang's CMake files. Idempotent.
 find "$SRC/llvm/cmake" "$SRC/clang/cmake" "$SRC/llvm/CMakeLists.txt" \
      "$SRC/clang/CMakeLists.txt" "$SRC/llvm/tools" "$SRC/clang/tools" \
-     "$SRC/llvm/lib" "$SRC/clang/lib" \
+     "$SRC/llvm/lib" "$SRC/clang/lib" "$SRC/lld" \
      \( -name '*.cmake' -o -name CMakeLists.txt \) -type f -print0 |
   { xargs -0 grep -lE 'MATCHES "Darwin"|STREQUAL "Darwin"' 2>/dev/null || true; } |
   while read -r f; do
@@ -67,6 +78,15 @@ find "$SRC/llvm/cmake" "$SRC/clang/cmake" "$SRC/llvm/CMakeLists.txt" \
       "$f"
     echo "patched for iOS: ${f#$SRC/}"
   done
+
+# llvmbox-ios patch: wrapper / self-path / linker-path environment variables
+# (see header). Idempotent: skipped if already applied.
+PATCH=$PROJECT/patches/ios-llvm-$LLVM_RELEASE-wrapper.patch
+if patch -p1 -R --dry-run -s -f -d "$SRC" < "$PATCH" >/dev/null 2>&1; then
+  echo "already applied: ${PATCH#$PROJECT/}"
+else
+  patch -p1 -N -d "$SRC" < "$PATCH"
+fi
 
 # ---------------------------------------------------------------- 2. host tblgen
 # Cross builds can't run the target's own tablegen, so build macOS-native ones.
@@ -111,7 +131,8 @@ cmake -G Ninja -S "$SRC/llvm" -B "$IOS_BUILD" \
   -DLLVM_DEFAULT_TARGET_TRIPLE="$IOS_TRIPLE" \
   -DLLVM_TARGET_ARCH=AArch64 \
   -DLLVM_TARGETS_TO_BUILD=AArch64 \
-  -DLLVM_ENABLE_PROJECTS=clang \
+  -DLLVM_ENABLE_PROJECTS="clang;lld" \
+  -DCLANG_DEFAULT_LINKER=lld \
   -DLLVM_TABLEGEN="$HOST_BUILD/bin/llvm-tblgen" \
   -DCLANG_TABLEGEN="$HOST_BUILD/bin/clang-tblgen" \
   -DBUILD_SHARED_LIBS=OFF \
@@ -131,25 +152,30 @@ cmake -G Ninja -S "$SRC/llvm" -B "$IOS_BUILD" \
   -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
   -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
   -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
+  -DLLVM_HAVE_LIBXAR=OFF \
   -DLLVM_ENABLE_BINDINGS=OFF -DLLVM_ENABLE_OCAMLDOC=OFF
 
-# Build only the clang driver (clang++ is a symlink) and its builtin headers.
-ninja -C "$IOS_BUILD" -j"$NCPU" clang clang-resource-headers
+# Build the clang driver (clang++ is a symlink), its builtin headers and lld
+# (ld64.lld is a symlink to it).
+ninja -C "$IOS_BUILD" -j"$NCPU" clang clang-resource-headers lld
 
 # ---------------------------------------------------------------- 4. package
-CLANG=$IOS_BUILD/bin/clang
-ls -l "$CLANG"
-xcrun strip -S -x "$CLANG" -o "$CLANG.stripped"   # local symbols + debug info
-xcrun strip "$CLANG.stripped" 2>/dev/null || true # full strip where allowed
-mv "$CLANG.stripped" "$CLANG"
-ls -l "$CLANG"
-
-codesign -f -s - --entitlements "$PROJECT/entitlements.plist" "$CLANG"
-codesign -d --entitlements - "$CLANG" || true
+for BIN in "$IOS_BUILD/bin/clang" "$IOS_BUILD/bin/lld"; do
+  BIN=$(cd "$(dirname "$BIN")" && pwd -P)/$(readlink "$BIN" || basename "$BIN")
+  ls -l "$BIN"
+  xcrun strip -S -x "$BIN" -o "$BIN.stripped"   # local symbols + debug info
+  xcrun strip "$BIN.stripped" 2>/dev/null || true # full strip where allowed
+  mv "$BIN.stripped" "$BIN"
+  ls -l "$BIN"
+  codesign -f -s - --entitlements "$PROJECT/entitlements.plist" "$BIN"
+  codesign -d --entitlements - "$BIN" || true
+done
 
 rm -rf "$OUT"; mkdir -p "$OUT/bin" "$OUT/lib/clang"
-cp "$CLANG" "$OUT/bin/clang"
+cp -L "$IOS_BUILD/bin/clang" "$OUT/bin/clang"
+cp -L "$IOS_BUILD/bin/lld" "$OUT/bin/lld"
 ln -sf clang "$OUT/bin/clang++"
+ln -sf lld "$OUT/bin/ld64.lld"
 cp -R "$IOS_BUILD/lib/clang/" "$OUT/lib/clang/"
 tar -C "$OUT" -czf "$BUILD_ROOT/clang-$LLVM_RELEASE-arm64-ios.tar.gz" bin lib
 echo "packaged: $BUILD_ROOT/clang-$LLVM_RELEASE-arm64-ios.tar.gz"

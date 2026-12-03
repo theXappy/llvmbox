@@ -1,0 +1,128 @@
+diff --git a/clang/lib/Driver/Job.cpp b/clang/lib/Driver/Job.cpp
+index f63763e..5c762fb 100644
+--- a/clang/lib/Driver/Job.cpp
++++ b/clang/lib/Driver/Job.cpp
+@@ -27,6 +27,7 @@
+ #include "llvm/Support/raw_ostream.h"
+ #include <algorithm>
+ #include <cassert>
++#include <cstdlib>
+ #include <cstddef>
+ #include <string>
+ #include <system_error>
+@@ -351,8 +352,42 @@ int Command::Execute(ArrayRef<llvm::Optional<StringRef>> Redirects,
+     Env = makeArrayRef(ArgvVectorStorage);
+   }
+ 
+-  auto Args = llvm::toStringRefArray(Argv.data());
+-  return llvm::sys::ExecuteAndWait(Executable, Args, Env, Redirects,
++  // llvmbox-ios: start child processes through a wrapper program.
++  //
++  // LLVMBOX_WRAPPER  full path of a program that runs another binary for us.
++  //                  When set, every child (clang -cc1, -cc1as, the linker)
++  //                  is started as:  $LLVMBOX_WRAPPER <tool path> <args...>
++  //
++  // lld picks its flavor from argv[0], which a wrapper may not preserve, so
++  // when the tool is lld we also pass the flavor explicitly ("-flavor" must
++  // be the first argument after the tool).
++  const char *ExecPath = Executable;
++  SmallVector<const char *, 128> WrappedArgv;
++  {
++    const char *Wrapper = ::getenv("LLVMBOX_WRAPPER");
++    bool HasWrapper = Wrapper && *Wrapper;
++    StringRef ToolName = llvm::sys::path::filename(Executable);
++    const char *LLDFlavor = llvm::StringSwitch<const char *>(ToolName)
++                                .Cases("lld", "ld64.lld", "darwin")
++                                .Case("ld.lld", "gnu")
++                                .Case("lld-link", "link")
++                                .Case("wasm-ld", "wasm")
++                                .Default(nullptr);
++    if (HasWrapper) {
++      WrappedArgv.push_back(Wrapper);
++      ExecPath = Wrapper;
++    }
++    WrappedArgv.push_back(Executable);
++    if (LLDFlavor && (HasWrapper || ToolName == "lld")) {
++      WrappedArgv.push_back("-flavor");
++      WrappedArgv.push_back(LLDFlavor);
++    }
++    // Argv[0] is Executable; the rest (including the trailing nullptr) follows.
++    WrappedArgv.append(Argv.begin() + 1, Argv.end());
++  }
++
++  auto Args = llvm::toStringRefArray(WrappedArgv.data());
++  return llvm::sys::ExecuteAndWait(ExecPath, Args, Env, Redirects,
+                                    /*secondsToWait*/ 0, /*memoryLimit*/ 0,
+                                    ErrMsg, ExecutionFailed, &ProcStat);
+ }
+diff --git a/clang/lib/Driver/ToolChain.cpp b/clang/lib/Driver/ToolChain.cpp
+index 7a4319e..0cd4e6c 100644
+--- a/clang/lib/Driver/ToolChain.cpp
++++ b/clang/lib/Driver/ToolChain.cpp
+@@ -42,6 +42,7 @@
+ #include "llvm/Support/VirtualFileSystem.h"
+ #include <cassert>
+ #include <cstddef>
++#include <cstdlib>
+ #include <cstring>
+ #include <string>
+ 
+@@ -633,6 +634,18 @@ std::string ToolChain::GetLinkerPath(bool *LinkerIsLLD) const {
+     getDriver().Diag(diag::err_drv_invalid_linker_name) << A->getAsString(Args);
+     return GetProgramPath(getDefaultLinker());
+   }
++  // llvmbox-ios: LLVMBOX_LD is the full path of the linker (ld64.lld or lld).
++  // Used unless --ld-path= is given or -fuse-ld= names a different linker.
++  if (!A || StringRef(A->getValue()) == "lld") {
++    if (const char *LD = ::getenv("LLVMBOX_LD")) {
++      if (*LD) {
++        if (LinkerIsLLD)
++          *LinkerIsLLD = true;
++        return std::string(LD);
++      }
++    }
++  }
++
+   // If we're passed -fuse-ld= with no argument, or with the argument ld,
+   // then use whatever the default system linker is.
+   if (UseLinker.empty() || UseLinker == "ld") {
+diff --git a/clang/tools/driver/driver.cpp b/clang/tools/driver/driver.cpp
+index 34335a5..aafb5ee 100644
+--- a/clang/tools/driver/driver.cpp
++++ b/clang/tools/driver/driver.cpp
+@@ -47,6 +47,7 @@
+ #include "llvm/Support/TargetSelect.h"
+ #include "llvm/Support/Timer.h"
+ #include "llvm/Support/raw_ostream.h"
++#include <cstdlib>
+ #include <memory>
+ #include <set>
+ #include <system_error>
+@@ -55,6 +56,15 @@ using namespace clang::driver;
+ using namespace llvm::opt;
+ 
+ std::string GetExecutablePath(const char *Argv0, bool CanonicalPrefixes) {
++  // llvmbox-ios: LLVMBOX_CLANG is the full path of this clang binary. Use it
++  // instead of argv[0] / the OS's idea of the main executable, which may be a
++  // wrapper program. Everything that needs clang's own location (re-running
++  // itself for -cc1/-cc1as, the resource dir, finding ld64.lld next to it)
++  // derives from this value.
++  if (const char *Self = ::getenv("LLVMBOX_CLANG"))
++    if (*Self)
++      return std::string(Self);
++
+   if (!CanonicalPrefixes) {
+     SmallString<128> ExecutablePath(Argv0);
+     // Do a PATH lookup if Argv0 isn't a valid path.
+@@ -285,6 +295,11 @@ static void SetInstallDir(SmallVectorImpl<const char *> &argv,
+   // path being a symlink.
+   SmallString<128> InstalledPath(argv[0]);
+ 
++  // llvmbox-ios: see GetExecutablePath.
++  if (const char *Self = ::getenv("LLVMBOX_CLANG"))
++    if (*Self)
++      InstalledPath = Self;
++
+   // Do a PATH lookup, if there are no directory components.
+   if (llvm::sys::path::filename(InstalledPath) == InstalledPath)
+     if (llvm::ErrorOr<std::string> Tmp = llvm::sys::findProgramByName(
