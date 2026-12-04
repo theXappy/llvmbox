@@ -106,6 +106,15 @@ else
   patch -p1 -N -d "$SRC" < "$PATCH"
 fi
 
+# llvmbox-ios patch: set SG_READ_ONLY on the __DATA_CONST segment, as ld64
+# does (needed by loaders that dlopen unsigned binaries). Idempotent.
+PATCH=$PROJECT/patches/ios-llvm-$LLVM_RELEASE-data-const-sg-read-only.patch
+if patch -p1 -R --dry-run -s -f -d "$SRC" < "$PATCH" >/dev/null 2>&1; then
+  echo "already applied: ${PATCH#$PROJECT/}"
+else
+  patch -p1 -N -d "$SRC" < "$PATCH"
+fi
+
 # ---------------------------------------------------------------- 2. host tblgen
 # Cross builds can't run the target's own tablegen, so build macOS-native ones.
 if [ ! -x "$HOST_BUILD/bin/clang-tblgen" ]; then

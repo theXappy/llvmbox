@@ -1,0 +1,14 @@
+--- a/lld/MachO/Writer.cpp	2026-12-04 17:42:21
++++ b/lld/MachO/Writer.cpp	2026-12-04 17:42:21
+@@ -241,6 +241,11 @@
+     c->fileoff = seg->fileOff;
+     c->maxprot = seg->maxProt;
+     c->initprot = seg->initProt;
++    // llvmbox-ios: mark __DATA_CONST read-only after fixups (SG_READ_ONLY),
++    // as Apple's ld64 does. Some loaders (e.g. jailbreak unsigned-exec
++    // dlopen paths) require it. LLVM 15's MachO.h has no SG_READ_ONLY.
++    if (seg->name == segment_names::dataConst)
++      c->flags |= 0x20000000; // SG_READ_ONLY
+ 
+     c->vmaddr = seg->addr;
+     c->vmsize = seg->vmSize;
