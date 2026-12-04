@@ -1,0 +1,27 @@
+diff --git a/llvm/lib/TextAPI/Target.cpp b/llvm/lib/TextAPI/Target.cpp
+--- a/llvm/lib/TextAPI/Target.cpp
++++ b/llvm/lib/TextAPI/Target.cpp
+@@ -16,9 +16,20 @@ namespace MachO {
+
+ Expected<Target> Target::create(StringRef TargetValue) {
+   auto Result = TargetValue.split('-');
+-  auto ArchitectureStr = Result.first;
+-  auto Architecture = getArchitectureFromName(ArchitectureStr);
+-  auto PlatformStr = Result.second;
++  auto ArchitectureStr = Result.first;
++  auto PlatformStr = Result.second;
++
++  // llvmbox-ios: iOS 27+ TBD files use extended arm64e target triples such as
++  // "arm64e.x1-ios" and "arm64e.x1-ios-simulator". The ".x1" suffix encodes a
++  // PAC ABI variant that LLVM 15 does not know about. Strip everything after
++  // the first '.' in the architecture string so that "arm64e.x1" is treated as
++  // plain "arm64e". Fall back to the full string if the base is still unknown,
++  // preserving existing behaviour for any other arch that contains a dot.
++  auto ArchBase = ArchitectureStr.split('.').first;
++  auto Architecture = getArchitectureFromName(ArchBase);
++  if (Architecture == AK_unknown)
++    Architecture = getArchitectureFromName(ArchitectureStr);
++
+   PlatformType Platform;
+   Platform = StringSwitch<PlatformType>(PlatformStr)
+                  .Case("macos", PLATFORM_MACOS)
