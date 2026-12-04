@@ -1,13 +1,12 @@
-diff --git a/lld/MachO/InputFiles.cpp b/lld/MachO/InputFiles.cpp
---- a/lld/MachO/InputFiles.cpp
-+++ b/lld/MachO/InputFiles.cpp
-@@ -1875,6 +1875,22 @@ constexpr std::array<StringRef, 3> skipPlatformChecks{
+--- a/lld/MachO/InputFiles.cpp	2026-12-04 13:34:08.017918826 +0200
++++ b/lld/MachO/InputFiles.cpp	2026-12-04 13:34:08.077129551 +0200
+@@ -1879,6 +1879,23 @@
      "/usr/lib/system/libsystem_platform.dylib",
      "/usr/lib/system/libsystem_pthread.dylib"};
-
+ 
 +// llvmbox-ios: iOS 27+ SDKs only ship arm64e TBD targets; there is no
 +// arm64-ios entry in stubs like libSystem.tbd or IOKit.tbd.  For linking
-+// purposes arm64e is a strict superset of arm64 — an arm64e stub exports
++// purposes arm64e is a strict superset of arm64 -- an arm64e stub exports
 +// every symbol an arm64 binary needs.  Accept an arm64e TBD target as
 +// compatible when the link target is arm64 for the same platform.
 +static bool tbdTargetIsCompatible(const MachO::Target &tbdTarget,
@@ -25,8 +24,8 @@ diff --git a/lld/MachO/InputFiles.cpp b/lld/MachO/InputFiles.cpp
  static bool skipPlatformCheckForCatalyst(const InterfaceFile &interface,
                                           bool explicitlyLinked) {
    // Catalyst outputs can link against implicitly linked macOS-only libraries.
-@@ -1909,7 +1925,8 @@ DylibFile::DylibFile(const InterfaceFile &interface, DylibFile *umbrella,
-
+@@ -1908,7 +1925,10 @@
+ 
    if (!is_contained(skipPlatformChecks, installName) &&
        !is_contained(interface.targets(), config->platformInfo.target) &&
 -      !skipPlatformCheckForCatalyst(interface, explicitlyLinked)) {
@@ -37,7 +36,8 @@ diff --git a/lld/MachO/InputFiles.cpp b/lld/MachO/InputFiles.cpp
      error(toString(this) + " is incompatible with " +
            std::string(config->platformInfo.target));
      return;
-@@ -1983,7 +2000,8 @@ void DylibFile::parseReexports(const InterfaceFile &interface) {
+@@ -1981,7 +2001,10 @@
+   for (const InterfaceFileRef &intfRef : interface.reexportedLibraries()) {
      InterfaceFile::const_target_range targets = intfRef.targets();
      if (is_contained(skipPlatformChecks, intfRef.getInstallName()) ||
 -        is_contained(targets, config->platformInfo.target))
