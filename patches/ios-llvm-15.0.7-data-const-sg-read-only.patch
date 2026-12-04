@@ -8,7 +8,7 @@
 +    // as Apple's ld64 does. Some loaders (e.g. jailbreak unsigned-exec
 +    // dlopen paths) require it. LLVM 15's MachO.h has no SG_READ_ONLY.
 +    if (seg->name == segment_names::dataConst)
-+      c->flags |= 0x20000000; // SG_READ_ONLY
++      c->flags |= 0x10; // SG_READ_ONLY (mach-o/loader.h)
  
      c->vmaddr = seg->addr;
      c->vmsize = seg->vmSize;
