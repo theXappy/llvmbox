@@ -97,6 +97,15 @@ else
   patch -p1 -N -d "$SRC" < "$PATCH"
 fi
 
+# llvmbox-ios patch: accept arm64e TBD targets as compatible with arm64 link
+# targets (iOS 27+ SDKs only advertise arm64e in their stubs). Idempotent.
+PATCH=$PROJECT/patches/ios-llvm-$LLVM_RELEASE-tbd-arm64e-compat.patch
+if patch -p1 -R --dry-run -s -f -d "$SRC" < "$PATCH" >/dev/null 2>&1; then
+  echo "already applied: ${PATCH#$PROJECT/}"
+else
+  patch -p1 -N -d "$SRC" < "$PATCH"
+fi
+
 # ---------------------------------------------------------------- 2. host tblgen
 # Cross builds can't run the target's own tablegen, so build macOS-native ones.
 if [ ! -x "$HOST_BUILD/bin/clang-tblgen" ]; then

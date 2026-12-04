@@ -1,0 +1,50 @@
+diff --git a/lld/MachO/InputFiles.cpp b/lld/MachO/InputFiles.cpp
+--- a/lld/MachO/InputFiles.cpp
++++ b/lld/MachO/InputFiles.cpp
+@@ -1875,6 +1875,22 @@ constexpr std::array<StringRef, 3> skipPlatformChecks{
+     "/usr/lib/system/libsystem_platform.dylib",
+     "/usr/lib/system/libsystem_pthread.dylib"};
+
++// llvmbox-ios: iOS 27+ SDKs only ship arm64e TBD targets; there is no
++// arm64-ios entry in stubs like libSystem.tbd or IOKit.tbd.  For linking
++// purposes arm64e is a strict superset of arm64 — an arm64e stub exports
++// every symbol an arm64 binary needs.  Accept an arm64e TBD target as
++// compatible when the link target is arm64 for the same platform.
++static bool tbdTargetIsCompatible(const MachO::Target &tbdTarget,
++                                   const MachO::Target &linkTarget) {
++  if (tbdTarget == linkTarget)
++    return true;
++  // arm64e-* is compatible with arm64-* for the same platform.
++  if (linkTarget.Arch == MachO::AK_arm64 &&
++      tbdTarget.Arch == MachO::AK_arm64e &&
++      tbdTarget.Platform == linkTarget.Platform)
++    return true;
++  return false;
++}
++
+ static bool skipPlatformCheckForCatalyst(const InterfaceFile &interface,
+                                          bool explicitlyLinked) {
+   // Catalyst outputs can link against implicitly linked macOS-only libraries.
+@@ -1909,7 +1925,8 @@ DylibFile::DylibFile(const InterfaceFile &interface, DylibFile *umbrella,
+
+   if (!is_contained(skipPlatformChecks, installName) &&
+       !is_contained(interface.targets(), config->platformInfo.target) &&
+-      !skipPlatformCheckForCatalyst(interface, explicitlyLinked)) {
++      !skipPlatformCheckForCatalyst(interface, explicitlyLinked) &&
++      !llvm::any_of(interface.targets(), [](const MachO::Target &t) {
++        return tbdTargetIsCompatible(t, config->platformInfo.target);
++      })) {
+     error(toString(this) + " is incompatible with " +
+           std::string(config->platformInfo.target));
+     return;
+@@ -1983,7 +2000,8 @@ void DylibFile::parseReexports(const InterfaceFile &interface) {
+     InterfaceFile::const_target_range targets = intfRef.targets();
+     if (is_contained(skipPlatformChecks, intfRef.getInstallName()) ||
+-        is_contained(targets, config->platformInfo.target))
++        is_contained(targets, config->platformInfo.target) ||
++        llvm::any_of(targets, [](const MachO::Target &t) {
++          return tbdTargetIsCompatible(t, config->platformInfo.target);
++        }))
+       loadReexport(intfRef.getInstallName(), exportingFile, topLevel);
+   }
+ }
