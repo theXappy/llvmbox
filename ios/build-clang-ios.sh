@@ -182,12 +182,15 @@ cmake -G Ninja -S "$SRC/llvm" -B "$IOS_BUILD" \
   -DLLVM_HAVE_LIBXAR=OFF \
   -DLLVM_ENABLE_BINDINGS=OFF -DLLVM_ENABLE_OCAMLDOC=OFF
 
-# Build the clang driver (clang++ is a symlink), its builtin headers and lld
-# (ld64.lld is a symlink to it).
-ninja -C "$IOS_BUILD" -j"$NCPU" clang clang-resource-headers lld
+# Build the clang driver (clang++ is a symlink), its builtin headers, lld
+# (ld64.lld is a symlink to it), and the binary inspection tools llvm-objdump
+# (also otool / objdump via symlinks) and llvm-nm.
+ninja -C "$IOS_BUILD" -j"$NCPU" clang clang-resource-headers lld \
+  llvm-objdump llvm-nm
 
 # ---------------------------------------------------------------- 4. package
-for BIN in "$IOS_BUILD/bin/clang" "$IOS_BUILD/bin/lld"; do
+for BIN in "$IOS_BUILD/bin/clang" "$IOS_BUILD/bin/lld" \
+           "$IOS_BUILD/bin/llvm-objdump" "$IOS_BUILD/bin/llvm-nm"; do
   BIN=$(cd "$(dirname "$BIN")" && pwd -P)/$(readlink "$BIN" || basename "$BIN")
   ls -l "$BIN"
   xcrun strip -S -x "$BIN" -o "$BIN.stripped"   # local symbols + debug info
@@ -203,6 +206,13 @@ cp -L "$IOS_BUILD/bin/clang" "$OUT/bin/clang"
 cp -L "$IOS_BUILD/bin/lld" "$OUT/bin/lld"
 ln -sf clang "$OUT/bin/clang++"
 ln -sf lld "$OUT/bin/ld64.lld"
+cp -L "$IOS_BUILD/bin/llvm-objdump" "$OUT/bin/llvm-objdump"
+cp -L "$IOS_BUILD/bin/llvm-nm" "$OUT/bin/llvm-nm"
+# llvm-objdump switches to otool-style options when its name ends in "otool".
+ln -sf llvm-objdump "$OUT/bin/llvm-otool"
+ln -sf llvm-objdump "$OUT/bin/otool"
+ln -sf llvm-objdump "$OUT/bin/objdump"
+ln -sf llvm-nm "$OUT/bin/nm"
 cp -R "$IOS_BUILD/lib/clang/" "$OUT/lib/clang/"
 tar -C "$OUT" -czf "$BUILD_ROOT/clang-$LLVM_RELEASE-arm64-ios.tar.gz" bin lib
 echo "packaged: $BUILD_ROOT/clang-$LLVM_RELEASE-arm64-ios.tar.gz"
